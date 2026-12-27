@@ -6,6 +6,37 @@ Cairn is an open-source ontology, structure, and method system for durable solo 
 
 Cairn v1 is Python 3.11+ **standard library only**: zero pip runtime dependencies, zero CDN assets.
 
+## Zero to Hero
+
+Cairn is a local rulebook and referee for multi-step agent work. You write down who may do each job, which files that job may write, which checks must pass, and which step comes next. Cairn then compiles a small context packet for the current claim and fails the run when a worker writes the wrong file, skips a check, or tries to finish a step twice.
+
+Long prose instructions drift because each new turn re-reads a suggestion. Two agents can follow the same paragraph and still overwrite each other's files. A skipped check can look like success. Cairn keeps those boundaries in `MANIFEST`, `roles/`, `artifacts/`, `gates/`, `topology.json`, and a SQLite ledger, so CI and `python3 -m cairn verify` can enforce them.
+
+The full hands-on path lives in [`docs/ZERO_TO_HERO.md`](docs/ZERO_TO_HERO.md):
+
+| Level | You will be able to | Start here |
+| --- | --- | --- |
+| 0 | Explain the problem and the five-piece model in plain English | [Level 0](docs/ZERO_TO_HERO.md#level-0-what-cairn-actually-does) |
+| 1 | Run the solo example and read what `validate`, `slice`, `verify`, and `graph --run` produced | [Level 1](docs/ZERO_TO_HERO.md#level-1-first-working-run-in-60-seconds) |
+| 2 | Build a tiny workspace from scratch and watch a rule violation fail | [Level 2](docs/ZERO_TO_HERO.md#level-2-build-your-first-project-from-scratch) |
+| 3 | Compile an L0 / L1 / L1.5 / L2 slice and keep context windows small | [Level 3](docs/ZERO_TO_HERO.md#level-3-smart-context-slicing) |
+| 4 | Run the multi-agent publishing pipeline without clobbered claims | [Level 4](docs/ZERO_TO_HERO.md#level-4-multi-agent-pipelines-and-concurrency-safety) |
+| 5 | Use revision bounds, human barriers, receipts, waivers, parked waits, and offline graphs | [Level 5](docs/ZERO_TO_HERO.md#level-5-maximum-potential) |
+
+### 60-second Quickstart
+
+No `pip install`. Run from the repository root so `python3 -m cairn` can import the local package.
+
+```bash
+git clone https://github.com/Cephren/cairn.git
+cd cairn
+python3 -c "import sys; v=sys.version_info; print(f'{v.major}.{v.minor}.{v.micro}'); raise SystemExit(0 if v >= (3, 11) else 1)"
+python3 -m cairn validate
+python3 examples/solo-research/run.py
+```
+
+`validate` prints `PASS`. The solo example prints `PASS` and `solo-research example: PASS`. Then open [`docs/ZERO_TO_HERO.md`](docs/ZERO_TO_HERO.md) and inspect the files that run wrote.
+
 ## Why structure beats prose
 
 A paragraph that says "only edit your files" is a suggestion. A post-run audit of `allowed_write_globs` is a rule. A paragraph that says "don't double-claim" is a hope. SQLite `WAL` + `BEGIN IMMEDIATE` + monotonic `claim_epoch` fencing is a rule.
