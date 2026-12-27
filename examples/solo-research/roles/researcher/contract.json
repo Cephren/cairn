@@ -1,0 +1,14 @@
+{
+  "role": "researcher",
+  "job": "Read source notes and write a brief whose quotes appear verbatim in the sources.",
+  "anti_jobs": [
+    "Do not invent quotations.",
+    "Do not edit source notes."
+  ],
+  "inputs": ["source-notes"],
+  "outputs": ["research-brief"],
+  "allowed_write_globs": ["artifacts/research-brief.json", "artifacts/**"],
+  "tools_allowed": ["read", "write"],
+  "token_budget": 8000,
+  "wake_mode": "claim"
+}

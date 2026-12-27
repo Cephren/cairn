@@ -1,0 +1,14 @@
+{
+  "role": "reviewer",
+  "job": "Review irreversible merges and human-gated verdicts.",
+  "anti_jobs": [
+    "Do not silently rewrite worker outputs.",
+    "Do not grant global waivers."
+  ],
+  "inputs": ["cairn-runtime"],
+  "outputs": ["review-note"],
+  "allowed_write_globs": ["artifacts/review-note.json", "waivers.jsonl"],
+  "tools_allowed": ["read", "write"],
+  "token_budget": 3000,
+  "wake_mode": "manual"
+}

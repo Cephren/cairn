@@ -1,0 +1,11 @@
+{
+  "body": "Field notes: the ridge trail stays open after first frost. Cairns mark the last reliable water.",
+  "content_sha256": "ccf75661c89c5483287a9dc6468a7b5fa22627df69a3f760b8ef115b78ae649a",
+  "id": "source-notes",
+  "input_hashes": {},
+  "kind": "note",
+  "produced_by": "researcher",
+  "run_id": "seed",
+  "schema_version": "1",
+  "status": "ready"
+}

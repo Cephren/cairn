@@ -1,0 +1,14 @@
+{
+  "role": "writer",
+  "job": "Draft assigned articles from the issue plan.",
+  "anti_jobs": [
+    "Do not publish.",
+    "Do not edit another writer's draft."
+  ],
+  "inputs": ["issue-plan"],
+  "outputs": ["draft-a", "draft-b"],
+  "allowed_write_globs": ["artifacts/draft-*.json", "artifacts/**"],
+  "tools_allowed": ["read", "write"],
+  "token_budget": 8000,
+  "wake_mode": "claim"
+}

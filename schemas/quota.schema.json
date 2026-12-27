@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "quota.schema.json",
+  "title": "Cairn cross-run quotas",
+  "type": "object",
+  "required": ["schema_version", "quotas"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "type": "string" },
+    "quotas": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "limit"],
+        "additionalProperties": true,
+        "properties": {
+          "id": { "type": "string" },
+          "limit": { "type": "integer", "minimum": 0 },
+          "window": { "type": "string", "enum": ["hour", "day", "week"] },
+          "window_seconds": { "type": "integer", "minimum": 1 },
+          "events": { "type": "array" }
+        }
+      }
+    }
+  }
+}

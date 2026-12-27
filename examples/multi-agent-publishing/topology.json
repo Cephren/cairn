@@ -1,0 +1,25 @@
+{
+  "schema_version": "1",
+  "nodes": [
+    { "id": "issue", "kind": "role", "role": "editor" },
+    { "id": "fanout", "kind": "for_each", "template": "article", "items_from": "issue-plan", "role": "writer" },
+    { "id": "write-a", "kind": "role", "role": "writer" },
+    { "id": "write-b", "kind": "role", "role": "writer" },
+    { "id": "edit-a", "kind": "role", "role": "editor" },
+    { "id": "edit-b", "kind": "role", "role": "editor" },
+    { "id": "join", "kind": "barrier", "wait_for": ["edit-a", "edit-b"] },
+    { "id": "publish", "kind": "ready_for_human", "role": "publisher", "irreversible": true }
+  ],
+  "edges": [
+    { "from": "issue", "to": "fanout", "kind": "forward" },
+    { "from": "fanout", "to": "write-a", "kind": "forward" },
+    { "from": "fanout", "to": "write-b", "kind": "forward" },
+    { "from": "write-a", "to": "edit-a", "kind": "forward" },
+    { "from": "write-b", "to": "edit-b", "kind": "forward" },
+    { "from": "edit-a", "to": "join", "kind": "forward" },
+    { "from": "edit-b", "to": "join", "kind": "forward" },
+    { "from": "join", "to": "publish", "kind": "forward" },
+    { "from": "edit-a", "to": "write-a", "kind": "revision", "max_rounds": 2, "escalate_to": "human" },
+    { "from": "edit-b", "to": "write-b", "kind": "revision", "max_rounds": 2, "escalate_to": "human" }
+  ]
+}

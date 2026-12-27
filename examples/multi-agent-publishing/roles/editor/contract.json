@@ -1,0 +1,14 @@
+{
+  "role": "editor",
+  "job": "Plan the issue and accept or return drafts.",
+  "anti_jobs": [
+    "Do not publish the issue.",
+    "Do not bypass the join barrier without a signed override."
+  ],
+  "inputs": ["issue-plan", "draft-a", "draft-b"],
+  "outputs": ["edited-a", "edited-b"],
+  "allowed_write_globs": ["artifacts/edited-*.json", "artifacts/issue-plan.json", "artifacts/**"],
+  "tools_allowed": ["read", "write"],
+  "token_budget": 8000,
+  "wake_mode": "claim"
+}

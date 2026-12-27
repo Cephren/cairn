@@ -1,0 +1,13 @@
+{
+  "schema_version": "1",
+  "nodes": [
+    { "id": "specify", "kind": "role", "role": "specifier" },
+    { "id": "implement", "kind": "role", "role": "implementer" },
+    { "id": "review", "kind": "ready_for_human", "role": "reviewer", "irreversible": true }
+  ],
+  "edges": [
+    { "from": "specify", "to": "implement", "kind": "forward" },
+    { "from": "implement", "to": "review", "kind": "forward" },
+    { "from": "review", "to": "implement", "kind": "revision", "max_rounds": 2, "escalate_to": "human" }
+  ]
+}

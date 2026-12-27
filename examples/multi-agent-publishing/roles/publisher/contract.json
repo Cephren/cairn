@@ -1,0 +1,14 @@
+{
+  "role": "publisher",
+  "job": "Publish the joined issue after the human gate and quota check.",
+  "anti_jobs": [
+    "Do not rewrite article copy.",
+    "Do not exceed the daily publish quota."
+  ],
+  "inputs": ["edited-a", "edited-b", "cover-receipt"],
+  "outputs": ["published-issue"],
+  "allowed_write_globs": ["artifacts/published-issue.json", "artifacts/cover-receipt.json", "artifacts/**"],
+  "tools_allowed": ["read", "write"],
+  "token_budget": 8000,
+  "wake_mode": "claim"
+}

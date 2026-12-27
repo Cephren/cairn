@@ -1,0 +1,12 @@
+{
+  "name": "cairn",
+  "schema_version": "1",
+  "description": "Cairn framework workspace: structural enforcement over prose obedience.",
+  "roles_dir": "roles",
+  "artifacts_dir": "artifacts",
+  "gates_dir": "gates",
+  "runs_dir": "runs",
+  "state_dir": "state",
+  "events_dir": "events",
+  "topology": "topology.json"
+}

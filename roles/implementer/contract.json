@@ -1,0 +1,14 @@
+{
+  "role": "implementer",
+  "job": "Implement Cairn runtime, CLI, examples, and tests from the spec.",
+  "anti_jobs": [
+    "Do not weaken gates to make a run pass.",
+    "Do not add pip runtime dependencies."
+  ],
+  "inputs": ["cairn-spec"],
+  "outputs": ["cairn-runtime"],
+  "allowed_write_globs": ["artifacts/cairn-runtime.json", "artifacts/**", "runs/**"],
+  "tools_allowed": ["read", "write"],
+  "token_budget": 6000,
+  "wake_mode": "claim"
+}

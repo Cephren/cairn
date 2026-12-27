@@ -1,0 +1,6 @@
+{
+  "name": "multi-agent-publishing",
+  "schema_version": "1",
+  "description": "Multi-agent publishing workflow with barriers, revisions, and quotas.",
+  "topology": "topology.json"
+}
