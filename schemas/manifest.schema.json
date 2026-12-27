@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "manifest.schema.json",
+  "title": "Cairn MANIFEST",
+  "type": "object",
+  "required": ["name", "schema_version"],
+  "additionalProperties": false,
+  "properties": {
+    "name": { "type": "string", "minLength": 1 },
+    "schema_version": { "type": "string", "const": "1" },
+    "description": { "type": "string" },
+    "roles_dir": { "type": "string" },
+    "artifacts_dir": { "type": "string" },
+    "gates_dir": { "type": "string" },
+    "runs_dir": { "type": "string" },
+    "state_dir": { "type": "string" },
+    "events_dir": { "type": "string" },
+    "topology": { "type": "string" }
+  }
+}

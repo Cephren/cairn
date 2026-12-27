@@ -1,0 +1,14 @@
+{
+  "role": "specifier",
+  "job": "Write Cairn contracts, topology, and schemas that machines can enforce.",
+  "anti_jobs": [
+    "Do not implement runtime code.",
+    "Do not waive gates."
+  ],
+  "inputs": [],
+  "outputs": ["cairn-spec"],
+  "allowed_write_globs": ["artifacts/cairn-spec.json", "artifacts/**"],
+  "tools_allowed": ["read", "write"],
+  "token_budget": 4000,
+  "wake_mode": "claim"
+}

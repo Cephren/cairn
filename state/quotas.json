@@ -1,0 +1,11 @@
+{
+  "schema_version": "1",
+  "quotas": [
+    {
+      "id": "framework-publishes",
+      "limit": 10,
+      "window": "day",
+      "events": []
+    }
+  ]
+}

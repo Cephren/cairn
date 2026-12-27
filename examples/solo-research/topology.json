@@ -1,0 +1,11 @@
+{
+  "schema_version": "1",
+  "nodes": [
+    { "id": "research", "kind": "role", "role": "researcher" },
+    { "id": "accept", "kind": "ready_for_human", "role": "researcher", "irreversible": true }
+  ],
+  "edges": [
+    { "from": "research", "to": "accept", "kind": "forward" },
+    { "from": "accept", "to": "research", "kind": "revision", "max_rounds": 2, "escalate_to": "human" }
+  ]
+}

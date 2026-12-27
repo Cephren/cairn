@@ -1,0 +1,6 @@
+{
+  "name": "solo-research",
+  "schema_version": "1",
+  "description": "Single-agent sequential research pipeline.",
+  "topology": "topology.json"
+}

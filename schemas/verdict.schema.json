@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "verdict.schema.json",
+  "title": "Cairn gate verdict",
+  "type": "object",
+  "required": ["status", "tier", "failing_checks", "revision_lanes"],
+  "additionalProperties": true,
+  "properties": {
+    "schema_version": { "type": "string" },
+    "run_id": { "type": "string" },
+    "status": { "type": "string", "enum": ["pass", "fail", "blocked", "waived"] },
+    "tier": { "type": "string", "enum": ["mechanical", "rubric", "human"] },
+    "failing_checks": { "type": "array" },
+    "revision_lanes": { "type": "array", "items": { "type": "string" } },
+    "waived_checks": { "type": "array" },
+    "gates": { "type": "array" }
+  }
+}

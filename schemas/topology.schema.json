@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "topology.schema.json",
+  "title": "Cairn Bounded Workflow Graph",
+  "type": "object",
+  "required": ["schema_version", "nodes", "edges"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "type": "string", "const": "1" },
+    "nodes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "kind"],
+        "additionalProperties": true,
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "kind": {
+            "type": "string",
+            "enum": ["role", "barrier", "for_each", "ready_for_human"]
+          },
+          "role": { "type": "string" },
+          "wait_for": { "type": "array", "items": { "type": "string" } },
+          "template": { "type": "string" },
+          "items_from": { "type": "string" },
+          "irreversible": { "type": "boolean" }
+        }
+      }
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["from", "to", "kind"],
+        "additionalProperties": true,
+        "properties": {
+          "from": { "type": "string" },
+          "to": { "type": "string" },
+          "kind": { "type": "string", "enum": ["forward", "revision"] },
+          "max_rounds": { "type": "integer", "minimum": 1 },
+          "escalate_to": { "type": "string" }
+        }
+      }
+    }
+  }
+}

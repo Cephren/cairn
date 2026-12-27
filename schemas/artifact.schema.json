@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "artifact.schema.json",
+  "title": "Cairn typed artifact",
+  "oneOf": [
+    { "$ref": "#/$defs/standard" },
+    { "$ref": "#/$defs/external_ref" },
+    { "$ref": "#/$defs/detached_media" }
+  ],
+  "$defs": {
+    "header": {
+      "type": "object",
+      "required": [
+        "id",
+        "kind",
+        "schema_version",
+        "run_id",
+        "produced_by",
+        "input_hashes",
+        "status"
+      ],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "kind": { "type": "string", "minLength": 1 },
+        "schema_version": { "type": "string" },
+        "run_id": { "type": "string" },
+        "produced_by": { "type": "string" },
+        "input_hashes": { "type": "object" },
+        "status": { "type": "string" },
+        "freshness": { "type": "string", "enum": ["pinned"] },
+        "content_sha256": { "type": "string" },
+        "quotes": { "type": "array" },
+        "media_type": { "type": "string" },
+        "local_path": { "type": "string" }
+      }
+    },
+    "standard": {
+      "allOf": [
+        { "$ref": "#/$defs/header" },
+        {
+          "type": "object",
+          "required": ["body"],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": ["document", "dataset", "note", "brief", "draft", "quote_set"]
+            },
+            "body": {}
+          }
+        }
+      ]
+    },
+    "external_ref": {
+      "allOf": [
+        { "$ref": "#/$defs/header" },
+        {
+          "type": "object",
+          "required": ["uri", "observed_at", "etag_or_sha256", "ttl_seconds"],
+          "properties": {
+            "kind": { "type": "string", "const": "external_ref" },
+            "uri": { "type": "string", "minLength": 1 },
+            "observed_at": { "type": "string", "minLength": 1 },
+            "etag_or_sha256": { "type": "string", "minLength": 1 },
+            "ttl_seconds": { "type": "integer", "minimum": 1 }
+          }
+        }
+      ]
+    },
+    "detached_media": {
+      "allOf": [
+        { "$ref": "#/$defs/header" },
+        {
+          "type": "object",
+          "required": ["remote_uri", "byte_size", "sha256"],
+          "properties": {
+            "kind": { "type": "string", "const": "detached_media" },
+            "remote_uri": { "type": "string", "minLength": 1 },
+            "byte_size": { "type": "integer", "minimum": 0 },
+            "sha256": { "type": "string", "minLength": 64, "maxLength": 64 }
+          }
+        }
+      ]
+    }
+  }
+}
