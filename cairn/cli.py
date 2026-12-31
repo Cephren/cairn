@@ -12,6 +12,7 @@ from cairn.errors import CairnError
 from cairn.events import export_events, import_events
 from cairn.graph import write_graph
 from cairn.ledger import (
+    approve_human,
     claim,
     commit,
     enqueue,
@@ -133,6 +134,16 @@ def cmd_ledger(args: argparse.Namespace) -> int:
         )
         print(json.dumps(task, indent=2, sort_keys=True, default=str))
         return 0
+    if action == "approve":
+        task = approve_human(
+            project,
+            args.run,
+            task_id=args.task,
+            approved_by=args.approved_by,
+            reason=args.reason or "",
+        )
+        print(json.dumps(task, indent=2, sort_keys=True, default=str))
+        return 0
     if action == "check-staleness":
         findings = check_staleness(project)
         print(json.dumps(findings, indent=2, sort_keys=True))
@@ -231,6 +242,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_commit.add_argument("--epoch", type=int, required=True)
     p_commit.add_argument("--next-state", dest="next_state", default="verifying")
     p_commit.set_defaults(func=cmd_ledger)
+
+    p_approve = led_sub.add_parser("approve")
+    p_approve.add_argument("--run", required=True)
+    p_approve.add_argument("--task", required=True)
+    p_approve.add_argument("--approved-by", dest="approved_by", required=True)
+    p_approve.add_argument("--reason", default="")
+    p_approve.set_defaults(func=cmd_ledger)
 
     p_stale = led_sub.add_parser("check-staleness")
     p_stale.add_argument("--run", required=False, default="")

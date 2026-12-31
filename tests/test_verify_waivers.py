@@ -24,16 +24,18 @@ class VerifyWaiverTests(unittest.TestCase):
             forbidden = stage / "secrets" / "leak.txt"
             forbidden.parent.mkdir(parents=True)
             forbidden.write_text("nope", encoding="utf-8")
-            commit(
-                project,
-                run_id,
-                task_id="research",
-                worker_id="w1",
-                claim_epoch=claimed["claim_epoch"],
-            )
-            verdict = verify_run(project, run_id, role="researcher", task_id="research")
-            self.assertEqual(verdict["status"], "fail")
-            self.assertTrue(any(c["id"] == "allowed_write_globs" for c in verdict["failing_checks"]))
+            from cairn.errors import LedgerError
+
+            with self.assertRaises(LedgerError):
+                commit(
+                    project,
+                    run_id,
+                    task_id="research",
+                    worker_id="w1",
+                    claim_epoch=claimed["claim_epoch"],
+                )
+            self.assertFalse((project.root / "secrets" / "leak.txt").exists())
+            self.assertEqual(claimed["state"], "claimed")
 
     def test_scoped_waiver_marks_verdict_waived(self):
         with temp_dir() as tmp:

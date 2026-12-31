@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import os
 from collections import defaultdict, deque
+from pathlib import Path
 from typing import Any
 
 from cairn.errors import ValidationError
-from cairn.iojson import load_json
+from cairn.iojson import canonical_json, load_json
 from cairn.project import Project
 from cairn.schema import validate_or_raise
 
@@ -181,25 +185,120 @@ def barrier_ready(
             if rec.get("barrier_id") == barrier_id and rec.get("signature"):
                 if verify_override_signature(rec):
                     return True
-    return all(item in done_nodes for item in node.get("wait_for", []))
+    return all(
+        node_complete(topology, item, done_nodes, overrides=overrides)
+        for item in node.get("wait_for", [])
+    )
 
 
-def sign_override(record: dict[str, Any]) -> str:
-    from cairn.hashing import sha256_canonical
+def override_hmac_key() -> bytes:
+    env = (os.environ.get("CAIRN_OVERRIDE_HMAC_KEY") or "").strip()
+    if env:
+        return env.encode("utf-8")
+    key_file = (os.environ.get("CAIRN_OVERRIDE_KEY_FILE") or "").strip()
+    if key_file:
+        path = Path(key_file).expanduser()
+        if not path.is_file():
+            raise ValidationError(f"override HMAC key file not found: {path}")
+        data = path.read_bytes().strip()
+        if not data:
+            raise ValidationError("override HMAC key file is empty")
+        return data
+    raise ValidationError(
+        "override HMAC key missing; set CAIRN_OVERRIDE_HMAC_KEY or CAIRN_OVERRIDE_KEY_FILE "
+        "to a secret workers cannot read"
+    )
 
-    payload = {
+
+def _override_payload(record: dict[str, Any]) -> dict[str, Any]:
+    return {
         "barrier_id": record["barrier_id"],
         "approved_by": record["approved_by"],
         "reason": record["reason"],
         "created_at": record["created_at"],
         "run_id": record.get("run_id", ""),
     }
-    return sha256_canonical(payload)
+
+
+def sign_override(record: dict[str, Any]) -> str:
+    key = override_hmac_key()
+    digest = hmac.new(key, canonical_json(_override_payload(record)).encode("utf-8"), hashlib.sha256)
+    return digest.hexdigest()
 
 
 def verify_override_signature(record: dict[str, Any]) -> bool:
-    expected = sign_override(record)
-    return record.get("signature") == expected
+    signature = record.get("signature")
+    if not signature or not isinstance(signature, str):
+        return False
+    try:
+        expected = sign_override(record)
+    except (ValidationError, KeyError):
+        return False
+    return hmac.compare_digest(signature, expected)
+
+
+def load_run_overrides(project: Project, run_id: str) -> list[dict[str, Any]]:
+    path = project.run_dir(run_id) / "human_override.json"
+    if not path.exists():
+        return []
+    data = load_json(path)
+    if isinstance(data, list):
+        return [row for row in data if isinstance(row, dict)]
+    if isinstance(data, dict):
+        return [data]
+    return []
+
+
+def forward_predecessors(topology: dict[str, Any], node_id: str) -> list[str]:
+    preds = []
+    for edge in topology.get("edges", []):
+        if edge.get("kind", "forward") == "forward" and edge.get("to") == node_id:
+            preds.append(edge["from"])
+    return preds
+
+
+def node_complete(
+    topology: dict[str, Any],
+    node_id: str,
+    done_nodes: set[str],
+    *,
+    overrides: list[dict[str, Any]] | None = None,
+    _seen: set[str] | None = None,
+) -> bool:
+    by_id = _nodes_by_id(topology)
+    node = by_id.get(node_id)
+    if node is None:
+        return node_id in done_nodes
+    seen = set() if _seen is None else _seen
+    if node_id in seen:
+        return False
+    seen.add(node_id)
+    kind = node.get("kind", "role")
+    if kind == "barrier":
+        return barrier_ready(topology, node_id, done_nodes, overrides=overrides)
+    if kind == "for_each":
+        return all(
+            node_complete(topology, pred, done_nodes, overrides=overrides, _seen=seen)
+            for pred in forward_predecessors(topology, node_id)
+        )
+    return node_id in done_nodes
+
+
+def prerequisites_complete(
+    topology: dict[str, Any],
+    node_id: str,
+    done_nodes: set[str],
+    *,
+    overrides: list[dict[str, Any]] | None = None,
+) -> tuple[bool, list[str]]:
+    if node_id not in _nodes_by_id(topology):
+        return True, []
+    missing = [
+        pred
+        for pred in forward_predecessors(topology, node_id)
+        if not node_complete(topology, pred, done_nodes, overrides=overrides)
+    ]
+    return (not missing), missing
 
 
 def revision_limit(topology: dict[str, Any], src: str, dst: str) -> dict[str, Any] | None:

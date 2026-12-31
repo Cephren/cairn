@@ -19,3 +19,5 @@ gates/__pycache__/
 .coverage
 *.egg-info/
 .venv/
+state/*.lock
+examples/**/state/*.lock

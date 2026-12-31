@@ -10,8 +10,20 @@ import time
 from pathlib import Path
 from typing import Any
 
-from cairn.errors import FenceError, LedgerError
+from cairn.errors import FenceError, IntegrityError, LedgerError
+from cairn.globs import path_allowed
 from cairn.project import Project
+from cairn.roles import load_contract
+from cairn.snapshot import (
+    claim_snapshot_path,
+    init_snapshot_path,
+    integrity_findings,
+    read_snapshot,
+    snapshot_workspace,
+    unauthorized_changes,
+    write_snapshot,
+)
+from cairn.topology import load_run_overrides, load_topology, prerequisites_complete
 from cairn.ulid import new_ulid
 
 TASK_STATES = (
@@ -82,6 +94,13 @@ CREATE TABLE IF NOT EXISTS revision_queue (
   position INTEGER NOT NULL,
   active INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE TABLE IF NOT EXISTS approvals (
+  task_id TEXT PRIMARY KEY,
+  approved_by TEXT NOT NULL,
+  reason TEXT,
+  created_at REAL NOT NULL
+);
 """
 
 
@@ -116,6 +135,7 @@ def init_ledger(project: Project, run_id: str) -> Path:
         _append_event(conn, run_id, "ledger_init", {"run_id": run_id})
     finally:
         conn.close()
+    write_snapshot(init_snapshot_path(project, run_id), snapshot_workspace(project))
     return db_path
 
 
@@ -139,6 +159,161 @@ def _row_to_task(row: sqlite3.Row) -> dict[str, Any]:
     else:
         task["revision_lanes"] = []
     return task
+
+
+def _attach_approval(conn: sqlite3.Connection, task: dict[str, Any]) -> dict[str, Any]:
+    row = conn.execute(
+        "SELECT approved_by, reason, created_at FROM approvals WHERE task_id = ?",
+        (task["id"],),
+    ).fetchone()
+    if row is None:
+        task["approved_by"] = None
+        task["approval_reason"] = None
+        task["approved_at"] = None
+    else:
+        task["approved_by"] = row["approved_by"]
+        task["approval_reason"] = row["reason"]
+        task["approved_at"] = row["created_at"]
+    return task
+
+
+def _done_nodes(conn: sqlite3.Connection) -> set[str]:
+    rows = conn.execute("SELECT node_id FROM tasks WHERE state = 'done'").fetchall()
+    return {row["node_id"] for row in rows}
+
+
+def _node_kind(project: Project, node_id: str) -> str | None:
+    topology = load_topology(project)
+    for node in topology.get("nodes", []):
+        if node.get("id") == node_id:
+            return str(node.get("kind") or "role")
+    return None
+
+
+def _assert_prerequisites(project: Project, run_id: str, conn: sqlite3.Connection, node_id: str) -> None:
+    topology = load_topology(project)
+    done = _done_nodes(conn)
+    overrides = load_run_overrides(project, run_id)
+    ok, missing = prerequisites_complete(topology, node_id, done, overrides=overrides)
+    if not ok:
+        raise LedgerError(
+            f"cannot claim node {node_id}: prerequisite steps are incomplete: {', '.join(missing)}"
+        )
+
+
+def _staged_files(stage: Path) -> list[tuple[Path, str]]:
+    files: list[tuple[Path, str]] = []
+    if not stage.exists():
+        return files
+    for src in sorted(stage.rglob("*")):
+        if src.is_file():
+            files.append((src, src.relative_to(stage).as_posix()))
+    return files
+
+
+def _safe_dest(project: Project, rel: str) -> Path:
+    if not rel or rel.startswith("/") or rel.startswith("\\"):
+        raise LedgerError(f"commit rejected: illegal staged path {rel}")
+    dest = (project.root / rel).resolve()
+    try:
+        dest.relative_to(project.root)
+    except ValueError as exc:
+        raise LedgerError(f"commit rejected: staged path escapes project root: {rel}") from exc
+    return dest
+
+
+def _assert_write_permissions(project: Project, role: str, paths: list[str]) -> None:
+    contract = load_contract(project, role)
+    globs = contract.get("allowed_write_globs") or []
+    blocked = [path for path in paths if not path_allowed(path, globs)]
+    if blocked:
+        raise LedgerError(
+            "commit rejected: paths outside allowed_write_globs for "
+            f"{role}: {', '.join(blocked)}"
+        )
+
+
+def _allowed_write_paths(conn: sqlite3.Connection) -> set[str]:
+    rows = conn.execute("SELECT path FROM writes").fetchall()
+    return {row["path"] for row in rows}
+
+
+def workspace_integrity_violations(
+    project: Project,
+    run_id: str,
+    *,
+    task_id: str | None = None,
+    claim_epoch: int | None = None,
+) -> list[str]:
+    before = None
+    if task_id is not None and claim_epoch is not None:
+        before = read_snapshot(claim_snapshot_path(project, run_id, task_id, claim_epoch))
+    if before is None:
+        before = read_snapshot(init_snapshot_path(project, run_id))
+    if before is None:
+        return []
+    after = snapshot_workspace(project)
+    conn = connect(project.ledger_path(run_id))
+    try:
+        allowed = _allowed_write_paths(conn)
+    finally:
+        conn.close()
+    return unauthorized_changes(before, after, allowed)
+
+
+def _assert_workspace_integrity(
+    project: Project,
+    run_id: str,
+    *,
+    task_id: str | None = None,
+    claim_epoch: int | None = None,
+) -> None:
+    violations = workspace_integrity_violations(
+        project, run_id, task_id=task_id, claim_epoch=claim_epoch
+    )
+    if violations:
+        raise IntegrityError(
+            "commit rejected: workspace changed outside an approved step: " + ", ".join(violations)
+        )
+
+
+def _rollback_moves(
+    moved: list[tuple[Path, Path, Path | None]],
+) -> None:
+    for src, dest, backup in reversed(moved):
+        if dest.exists():
+            src.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(dest), str(src))
+        if backup is not None and backup.exists():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(backup), str(dest))
+
+
+def _apply_staged_files(
+    project: Project,
+    run_id: str,
+    claim_epoch: int,
+    staged: list[tuple[Path, str]],
+) -> tuple[list[str], list[tuple[Path, Path, Path | None]]]:
+    rollback_root = project.run_dir(run_id) / ".rollback" / str(claim_epoch)
+    moved_paths: list[str] = []
+    moved: list[tuple[Path, Path, Path | None]] = []
+    try:
+        for src, rel in staged:
+            dest = _safe_dest(project, rel)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            backup = None
+            if dest.exists():
+                backup = rollback_root / rel
+                backup.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(dest, backup)
+            os.replace(src, dest)
+            moved.append((src, dest, backup))
+            moved_paths.append(rel)
+    except Exception:
+        _rollback_moves(moved)
+        raise
+    return moved_paths, moved
 
 
 def enqueue(
@@ -240,6 +415,29 @@ def claim(
         if role and row["role"] != role:
             conn.execute("COMMIT")
             return None
+        if task_id:
+            _assert_prerequisites(project, run_id, conn, row["node_id"])
+        else:
+            topology = load_topology(project)
+            done = _done_nodes(conn)
+            overrides = load_run_overrides(project, run_id)
+            candidates = conn.execute(
+                "SELECT * FROM tasks WHERE state = 'queued'"
+                + (" AND role = ?" if role else "")
+                + " ORDER BY created_at ASC",
+                ([role] if role else []),
+            ).fetchall()
+            row = None
+            for candidate in candidates:
+                ok, _missing = prerequisites_complete(
+                    topology, candidate["node_id"], done, overrides=overrides
+                )
+                if ok:
+                    row = candidate
+                    break
+            if row is None:
+                conn.execute("COMMIT")
+                return None
         new_epoch = int(row["claim_epoch"]) + 1
         ttl = ttl_seconds if ttl_seconds is not None else row["claim_ttl_seconds"]
         cur = conn.execute(
@@ -263,6 +461,10 @@ def claim(
             {"task_id": row["id"], "worker_id": worker_id, "claim_epoch": new_epoch},
         )
         conn.execute("COMMIT")
+        write_snapshot(
+            claim_snapshot_path(project, run_id, row["id"], new_epoch),
+            snapshot_workspace(project),
+        )
         task = get_task(project, run_id, row["id"])
         task["stage_dir"] = str(stage)
         return task
@@ -279,7 +481,7 @@ def get_task(project: Project, run_id: str, task_id: str) -> dict[str, Any]:
         row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
         if row is None:
             raise LedgerError(f"unknown task {task_id}")
-        return _row_to_task(row)
+        return _attach_approval(conn, _row_to_task(row))
     finally:
         conn.close()
 
@@ -288,7 +490,7 @@ def list_tasks(project: Project, run_id: str) -> list[dict[str, Any]]:
     conn = connect(project.ledger_path(run_id))
     try:
         rows = conn.execute("SELECT * FROM tasks ORDER BY created_at ASC").fetchall()
-        return [_row_to_task(r) for r in rows]
+        return [_attach_approval(conn, _row_to_task(r)) for r in rows]
     finally:
         conn.close()
 
@@ -418,25 +620,31 @@ def commit(
     stage = run_dir / ".tmp" / str(claim_epoch)
     conn = connect(project.ledger_path(run_id))
     moved: list[str] = []
+    applied: list[tuple[Path, Path, Path | None]] = []
     try:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
         if row is None:
             raise LedgerError(f"unknown task {task_id}")
         _claim_still_valid(row, worker_id, claim_epoch, now)
-        if stage.exists():
-            for src in sorted(stage.rglob("*")):
-                if not src.is_file():
-                    continue
-                rel = src.relative_to(stage).as_posix()
-                dest = project.root / rel
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                os.replace(src, dest)
-                moved.append(rel)
-                conn.execute(
-                    "INSERT INTO writes(task_id, claim_epoch, path, committed_at) VALUES (?, ?, ?, ?)",
-                    (task_id, claim_epoch, rel, now),
-                )
+        if next_state == "done" and _node_kind(project, row["node_id"]) == "ready_for_human":
+            raise LedgerError(
+                "commit rejected: human-review steps cannot move to done without a named approval"
+            )
+        staged = _staged_files(stage)
+        staged_paths = [rel for _src, rel in staged]
+        for rel in staged_paths:
+            _safe_dest(project, rel)
+        _assert_write_permissions(project, row["role"], staged_paths)
+        _assert_workspace_integrity(
+            project, run_id, task_id=task_id, claim_epoch=claim_epoch
+        )
+        moved, applied = _apply_staged_files(project, run_id, claim_epoch, staged)
+        for rel in moved:
+            conn.execute(
+                "INSERT INTO writes(task_id, claim_epoch, path, committed_at) VALUES (?, ?, ?, ?)",
+                (task_id, claim_epoch, rel, now),
+            )
         conn.execute(
             """
             UPDATE tasks
@@ -453,15 +661,75 @@ def commit(
         )
         conn.execute("COMMIT")
     except Exception:
+        if applied:
+            _rollback_moves(applied)
         conn.execute("ROLLBACK")
         raise
     finally:
         conn.close()
     if stage.exists():
         shutil.rmtree(stage, ignore_errors=True)
+    rollback_root = run_dir / ".rollback" / str(claim_epoch)
+    if rollback_root.exists():
+        shutil.rmtree(rollback_root, ignore_errors=True)
     task = get_task(project, run_id, task_id)
     task["committed_paths"] = moved
     return task
+
+
+def approve_human(
+    project: Project,
+    run_id: str,
+    *,
+    task_id: str,
+    approved_by: str,
+    reason: str = "",
+    now: float | None = None,
+) -> dict[str, Any]:
+    approved_by = (approved_by or "").strip()
+    if not approved_by:
+        raise LedgerError("human approval requires a named approver")
+    now = time.time() if now is None else now
+    conn = connect(project.ledger_path(run_id))
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        if row is None:
+            raise LedgerError(f"unknown task {task_id}")
+        if _node_kind(project, row["node_id"]) != "ready_for_human":
+            raise LedgerError(f"task {task_id} is not a human-review step")
+        if row["state"] not in {"ready_for_human", "verifying"}:
+            raise LedgerError(
+                f"cannot approve task in state {row['state']}; expected ready_for_human"
+            )
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO approvals(task_id, approved_by, reason, created_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (task_id, approved_by, reason, now),
+        )
+        conn.execute(
+            """
+            UPDATE tasks
+            SET state = 'done', claimed_by = NULL, updated_at = ?
+            WHERE id = ?
+            """,
+            (now, task_id),
+        )
+        _append_event(
+            conn,
+            run_id,
+            "human_approve",
+            {"task_id": task_id, "approved_by": approved_by, "reason": reason},
+        )
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.close()
+    return get_task(project, run_id, task_id)
 
 
 def set_state(
