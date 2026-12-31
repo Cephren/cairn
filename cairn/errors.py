@@ -27,3 +27,7 @@ class SliceError(CairnError):
 
 class VerifyError(CairnError):
     """Gate verification failed."""
+
+
+class IntegrityError(LedgerError):
+    """Workspace changed outside an approved claim commit."""

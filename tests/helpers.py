@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import tempfile
 from pathlib import Path
@@ -13,6 +14,8 @@ from cairn.ledger import init_ledger
 from cairn.project import Project
 
 REPO = Path(__file__).resolve().parents[1]
+TEST_OVERRIDE_KEY = "cairn-test-override-hmac-key"
+os.environ.setdefault("CAIRN_OVERRIDE_HMAC_KEY", TEST_OVERRIDE_KEY)
 
 
 def make_project(tmp: Path, name: str = "test-cairn") -> Project:

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -13,7 +14,7 @@ REPO = Path(__file__).resolve().parents[2]
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(REPO))
 
-from cairn.artifacts import check_detached_media_before_cleanup, content_digest, write_artifact  # noqa: E402
+from cairn.artifacts import check_detached_media_before_cleanup, content_digest  # noqa: E402
 from cairn.hashing import sha256_file  # noqa: E402
 from cairn.iojson import dump_json  # noqa: E402
 from cairn.project import Project  # noqa: E402
@@ -102,6 +103,8 @@ def base_artifact(run_id: str, artifact_id: str, kind: str, produced_by: str, bo
 
 def main() -> int:
     reset_runtime()
+    # Demo-only fallback. Production overrides must use a key workers cannot read.
+    os.environ.setdefault("CAIRN_OVERRIDE_HMAC_KEY", "cairn-example-demo-key-not-for-production")
     run_id = "pub-1"
     project = Project(ROOT)
     print(cairn("validate").stdout.strip())
@@ -195,9 +198,7 @@ def main() -> int:
         "sha256": sha256_file(local_media),
         "local_path": "media/cover.bin",
     }
-    write_artifact(project, receipt)
-    check_detached_media_before_cleanup(project, receipt)
-    local_media.unlink()
+    receipt["content_sha256"] = content_digest(receipt)
 
     # Scoped waiver for missing alt_text.
     waiver = {
@@ -251,6 +252,7 @@ def main() -> int:
         },
     )
     stage_artifact(run_id, pub2["claim_epoch"], published)
+    stage_artifact(run_id, pub2["claim_epoch"], receipt)
     cairn(
         "ledger",
         "commit",
@@ -265,6 +267,8 @@ def main() -> int:
         "--next-state",
         "ready_for_human",
     )
+    check_detached_media_before_cleanup(project, receipt)
+    local_media.unlink()
 
     verdict_proc = cairn("verify", "--run", run_id, check=False)
     verdict = json.loads(verdict_proc.stdout)

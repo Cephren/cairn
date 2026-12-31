@@ -39,7 +39,7 @@ python3 examples/solo-research/run.py
 
 ## Why structure beats prose
 
-A paragraph that says "only edit your files" is a suggestion. A post-run audit of `allowed_write_globs` is a rule. A paragraph that says "don't double-claim" is a hope. SQLite `WAL` + `BEGIN IMMEDIATE` + monotonic `claim_epoch` fencing is a rule.
+A paragraph that says "only edit your files" is a suggestion. Commit-time `allowed_write_globs` checks, workspace snapshots, and a post-run audit are rules. A paragraph that says "don't double-claim" is a hope. SQLite `WAL` + `BEGIN IMMEDIATE` + monotonic `claim_epoch` fencing is a rule.
 
 Cairn compiles the smallest context a claim needs, then checks the work against machine-readable contracts.
 
@@ -52,7 +52,7 @@ Cairn compiles the smallest context a claim needs, then checks the work against 
    - `detached_media` receipts (`remote_uri`, `byte_size`, `sha256`), verified before local cleanup
 3. **Deterministic gate** (`gates/<gate-slug>.py`) — emits `verdict.json` with `status: pass | fail | blocked | waived` and `tier: mechanical | rubric | human`. Scoped human waivers live in `waivers.jsonl`.
 4. **SQLite-fenced ledger** (`runs/<run-id>/ledger.db`) plus cross-run quotas (`state/quotas.json`) — claim, park, resume, commit, staleness, healthcheck, and git-synced `events/<ulid>.json` export.
-5. **Bounded Workflow Graph** (`topology.json`) — acyclic `forward` edges, bounded `revision` back-edges (`max_rounds`, `escalate_to`), `barrier` joins, `for_each` fan-out, and `ready_for_human` gates for irreversible actions.
+5. **Bounded Workflow Graph** (`topology.json`) — acyclic `forward` edges, bounded `revision` back-edges (`max_rounds`, `escalate_to`), `barrier` joins, `for_each` fan-out, and `ready_for_human` gates for irreversible actions. A claim is refused until every earlier forward predecessor is complete.
 
 Spec and state stay separate. Contracts and topology are the spec. Ledgers, artifacts, quotas, and verdicts are state.
 
@@ -93,6 +93,7 @@ python3 -m cairn ledger claim --run RUN --worker WORKER [--role SLUG] [--task ID
 python3 -m cairn ledger park --run RUN --task ID --worker WORKER --epoch N --reason TEXT [--waiting-external]
 python3 -m cairn ledger resume --run RUN --task ID
 python3 -m cairn ledger commit --run RUN --task ID --worker WORKER --epoch N
+python3 -m cairn ledger approve --run RUN --task ID --approved-by NAME [--reason TEXT]
 python3 -m cairn ledger check-staleness
 python3 -m cairn ledger quota --quota-id ID [--n N] [--consume] [--run RUN]
 python3 -m cairn ledger export-events --run RUN
@@ -102,9 +103,19 @@ python3 -m cairn ledger healthcheck --run RUN
 
 ### Ledger fencing
 
-Workers stage outputs in `runs/<run-id>/.tmp/<claim_epoch>/`. Commit uses atomic `os.replace()` only when SQLite still shows that `claim_epoch` as the owner. A late writer whose TTL expired loses the claim and cannot overwrite the new owner.
+Workers stage outputs in `runs/<run-id>/.tmp/<claim_epoch>/`. Commit checks `allowed_write_globs` and the claim-time workspace snapshot **before** moving any file. It then uses atomic `os.replace()` only when SQLite still shows that `claim_epoch` as the owner. A late writer whose TTL expired loses the claim and cannot overwrite the new owner. If a commit fails partway, Cairn rolls moved files back to the staging directory.
+
+A claim snapshots the project folder. Commit and `verify` fail when a file changed outside an approved claim commit. Direct writes into the workspace bypassing `runs/<run-id>/.tmp/<claim_epoch>/` are rejected.
 
 Parked / `waiting_external` tasks freeze TTL and retry counts until `resume`.
+
+`ready_for_human` steps cannot be completed by `verify` or by `commit --next-state done`. After gates pass, the task stays `ready_for_human` until `ledger approve --approved-by NAME` records a named human approval.
+
+Barrier overrides are HMAC-SHA256 signatures over the canonical override fields. Set `CAIRN_OVERRIDE_HMAC_KEY`, or `CAIRN_OVERRIDE_KEY_FILE` pointing at a key outside the worker-accessible tree. Unsigned overrides, SHA-256 content hashes, and signatures made without that key are rejected.
+
+Cross-run quota consume takes an exclusive lock on `state/quotas.json.lock` so two runs cannot both spend the last unit.
+
+`verify` is a single go/no-go verdict: gates, waivers, write-scope audit, workspace integrity, and artifact staleness. A stale input fails `verify` even when the gate scripts alone would pass. `ledger check-staleness` remains available as a dedicated listing.
 
 ### Context slices
 

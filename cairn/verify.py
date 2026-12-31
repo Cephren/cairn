@@ -7,14 +7,15 @@ import json
 from pathlib import Path
 from typing import Any
 
-from cairn.artifacts import list_artifacts, load_artifact
+from cairn.artifacts import check_staleness, list_artifacts, load_artifact
 from cairn.errors import ValidationError, VerifyError
 from cairn.globs import path_allowed
 from cairn.iojson import dump_json, load_jsonl
-from cairn.ledger import list_writes, set_state
+from cairn.ledger import get_task, list_writes, set_state, workspace_integrity_violations
 from cairn.project import Project
 from cairn.roles import load_contract
 from cairn.schema import validate_or_raise
+from cairn.snapshot import integrity_findings
 from cairn.topology import load_topology, revision_limit
 
 
@@ -183,6 +184,30 @@ def verify_run(
         for check in check_verbatim_quotes(project, artifact):
             failing.append(check)
 
+    for finding in check_staleness(project):
+        failing.append(
+            {
+                "id": "staleness",
+                "artifact_id": finding.get("artifact_id", ""),
+                "detail": (
+                    f"{finding.get('artifact_id')} is stale"
+                    + (f" ({finding.get('reason')})" if finding.get("reason") else "")
+                ),
+                "reason": finding.get("reason"),
+            }
+        )
+
+    epoch = None
+    if task_id:
+        try:
+            epoch = get_task(project, run_id, task_id).get("claim_epoch")
+        except Exception:
+            epoch = None
+    for check in integrity_findings(
+        workspace_integrity_violations(project, run_id, task_id=task_id, claim_epoch=epoch)
+    ):
+        failing.append(check)
+
     if role and task_id:
         writes = list_writes(project, run_id, task_id)
         for check in audit_write_globs(project, role, writes):
@@ -243,14 +268,29 @@ def verify_run(
         dump_json(run_dir / f"verdict-{task_id}.json", verdict)
 
     if task_id:
+        task = get_task(project, run_id, task_id)
+        human_step = _is_human_review_node(project, task.get("node_id"))
         if status in {"pass", "waived"}:
-            set_state(project, run_id, task_id, "done")
+            if human_step:
+                set_state(project, run_id, task_id, "ready_for_human")
+            else:
+                set_state(project, run_id, task_id, "done")
         elif status == "fail":
             _handle_revision(project, run_id, task_id, revision_lanes)
         elif status == "blocked":
             set_state(project, run_id, task_id, "ready_for_human")
 
     return verdict
+
+
+def _is_human_review_node(project: Project, node_id: str | None) -> bool:
+    if not node_id:
+        return False
+    topology = load_topology(project)
+    for node in topology.get("nodes", []):
+        if node.get("id") == node_id:
+            return node.get("kind") == "ready_for_human"
+    return False
 
 
 def _handle_revision(project: Project, run_id: str, task_id: str, lanes: list[str]) -> None:

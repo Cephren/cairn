@@ -48,7 +48,7 @@ PASS
 solo-research example: PASS
 ```
 
-That script is a complete Cairn run. It validates `examples/solo-research/`, opens ledger run `solo-1`, claims task `research` for role `researcher`, compiles a context slice, writes `artifacts/research-brief.json` through the claim staging directory, verifies the quote gate, mutates the source notes so staleness fires, and writes `examples/solo-research/graph.html`.
+That script is a complete Cairn run. It validates `examples/solo-research/`, opens ledger run `solo-1`, claims task `research` for role `researcher`, compiles a context slice, writes `artifacts/research-brief.json` through the claim staging directory, verifies the quote gate and artifact freshness together, mutates the source notes so staleness fires, and writes `examples/solo-research/graph.html`.
 
 Inspect what each command produced:
 
@@ -65,8 +65,8 @@ What you should see:
 
 - `validate` prints `PASS`.
 - `slice` prints JSON with `"layers": ["L0", "L1", "L1.5", "L2"]`, `"token_budget": 8000`, and an `input_hashes` entry for `source-notes`. The slice files land in `examples/solo-research/runs/solo-1/slices/research/`.
-- `verify` prints `"status": "pass"` and gate `quote-provenance`. Exit code 0.
-- `ledger check-staleness` prints a finding for `research-brief` with `"reason": "input_hash_mismatch"` because the example edited `source-notes` after the brief recorded the old hash. Exit code 1 is the success signal for this inspect step.
+- `verify` prints `"status": "fail"` because the example edited `source-notes` after the brief recorded the old hash. The verdict includes `"id": "staleness"` and `"id": "workspace_integrity"` for `artifacts/source-notes.json`. Exit code 1 is the success signal for this inspect step. Restore `source-notes` and re-run the example if you want `verify` to print `"status": "pass"`.
+- `ledger check-staleness` prints a finding for `research-brief` with `"reason": "input_hash_mismatch"`. Exit code 1 is expected here too.
 - `graph.html` is a self-contained HTML/SVG file. It includes `Run overlay: solo-1`, `stale artifacts detected`, and `done: research`.
 - `healthcheck` prints `"ok": true`.
 
@@ -79,7 +79,7 @@ python3 -c "from pathlib import Path; print(Path('examples/solo-research/runs/so
 python3 -c "from pathlib import Path; html=Path('examples/solo-research/graph.html').read_text(); assert 'stale artifacts detected' in html; assert '<script src=' not in html.lower(); print('graph overlay ok')"
 ```
 
-The brief quotes `Cairns mark the last reliable water.` L0 is the short routing index for this workspace. The verdict status is `pass`. The graph has no CDN script tags.
+The brief quotes `Cairns mark the last reliable water.` L0 is the short routing index for this workspace. After the example mutates `source-notes`, `verdict.json` is from the example's own pre-mutation verify and still shows `pass`; a fresh `verify` fails until the brief is rebuilt or the notes are restored. The graph has no CDN script tags.
 
 The example rewrites `examples/solo-research/artifacts/source-notes.json`. Restore the tracked file when you want a clean tree:
 
@@ -208,7 +208,7 @@ python3 -c "from pathlib import Path; text=Path('/tmp/hello-cairn/runs/hello-1/s
 
 ### Write the brief through a claim
 
-Workers write into `runs/<run-id>/.tmp/<claim_epoch>/`. Commit copies those files into the workspace only if that epoch still owns the claim.
+Workers write into `runs/<run-id>/.tmp/<claim_epoch>/`. Commit checks `allowed_write_globs` and the claim-time workspace snapshot first, then copies those files into the workspace only if that epoch still owns the claim.
 
 ```bash
 HELLO=/tmp/hello-cairn
@@ -260,11 +260,13 @@ CLAIM=$(python3 -m cairn --root "$HELLO" ledger claim --run hello-1 --worker me 
 EPOCH=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['claim_epoch'])" "$CLAIM")
 mkdir -p "$HELLO/runs/hello-1/.tmp/$EPOCH/secrets"
 echo "nope" > "$HELLO/runs/hello-1/.tmp/$EPOCH/secrets/leak.txt"
-python3 -m cairn --root "$HELLO" ledger commit --run hello-1 --task leak --worker me --epoch "$EPOCH"
-python3 -m cairn --root "$HELLO" verify --run hello-1 --role researcher --task leak; echo "leak exit=$?"
+python3 -m cairn --root "$HELLO" ledger commit --run hello-1 --task leak --worker me --epoch "$EPOCH"; echo "leak exit=$?"
+test ! -e "$HELLO/secrets/leak.txt" && echo "leak was not copied into the workspace"
 ```
 
-Verify prints `"id": "allowed_write_globs"` and `"detail": "secrets/leak.txt is outside allowed_write_globs for researcher"`. The line ends with `leak exit=1`.
+Commit prints `error: commit rejected: paths outside allowed_write_globs for researcher: secrets/leak.txt`. The line ends with `leak exit=1`. The forbidden file never lands in the workspace.
+
+Writing `artifacts/brief.json` straight into the project folder, skipping the staging directory, also fails: commit and `verify` compare the claim snapshot and reject changes that did not come from an approved step.
 
 ### Other validation failures worth seeing once
 
@@ -327,16 +329,17 @@ python3 -c "from pathlib import Path; text=Path('examples/solo-research/runs/sol
 
 A typical host loop is:
 
-1. `ledger claim`
+1. `ledger claim` (refused until earlier topology steps are done)
 2. `slice --role ... --run ... --task ...`
 3. Send `runs/<run-id>/slices/<task-id>/bundle.md` to the model
 4. Write outputs under `runs/<run-id>/.tmp/<claim_epoch>/`
 5. `ledger commit` with the same `--epoch`
 6. `verify --run ... --role ... --task ...`
+7. For a `ready_for_human` step, `ledger approve --approved-by NAME` after a human reviews it
 
 ### `freshness: "pinned"` stops silent drift
 
-`python3 -m cairn ledger check-staleness` marks an artifact stale when an input hash no longer matches, an input is missing, or an `external_ref` TTL has elapsed. Setting `"freshness": "pinned"` on an artifact opts that artifact out of hash and TTL invalidation. A pinned input also does not cascade into dependents.
+`python3 -m cairn ledger check-staleness` marks an artifact stale when an input hash no longer matches, an input is missing, or an `external_ref` TTL has elapsed. `verify` includes those same findings in its verdict, so a stale brief cannot pass the action check alone. Setting `"freshness": "pinned"` on an artifact opts that artifact out of hash and TTL invalidation. A pinned input also does not cascade into dependents.
 
 The solo example leaves `research-brief` unpinned, so editing `source-notes` makes the brief stale. Pin the brief when the recorded snapshot is the one you intend to keep:
 
@@ -435,7 +438,7 @@ python3 -m cairn --root examples/multi-agent-publishing ledger quota --quota-id 
 python3 -c "from pathlib import Path; print(Path('examples/multi-agent-publishing/state/quotas.json').read_text())"
 ```
 
-`--consume` records `{at, n, run_id}` on the quota. When `used + n` would exceed `limit`, the command exits 1. Windows are `hour`, `day`, or `week`, or an explicit `window_seconds`.
+`--consume` records `{at, n, run_id}` on the quota under an exclusive lock, so two concurrent runs cannot both spend the last unit. When `used + n` would exceed `limit`, the command exits 1. Windows are `hour`, `day`, or `week`, or an explicit `window_seconds`.
 
 Restore tracked example state after this level if you want a clean tree:
 
@@ -466,9 +469,12 @@ print([e for e in topo['edges'] if e['kind']=='revision'])"
 
 ### `barrier` plus `human_override`
 
-A barrier clears only when every `wait_for` node is done, or when a signed override is present. v1 signatures are SHA-256 hashes of `barrier_id`, `approved_by`, `reason`, `created_at`, and `run_id`. They detect tampering. They are not PKI.
+A barrier clears only when every `wait_for` node is done, or when an HMAC-signed override is present. Signatures are HMAC-SHA256 of `barrier_id`, `approved_by`, `reason`, `created_at`, and `run_id`. The key comes from `CAIRN_OVERRIDE_HMAC_KEY` or from `CAIRN_OVERRIDE_KEY_FILE` outside the worker tree. A worker who can read the override fields still cannot mint a valid signature. Unsigned records and legacy SHA-256 content hashes are rejected.
+
+The publishing example sets a demo key only when the environment has none. Production runs must export a real secret first.
 
 ```bash
+export CAIRN_OVERRIDE_HMAC_KEY="${CAIRN_OVERRIDE_HMAC_KEY:-cairn-example-demo-key-not-for-production}"
 python3 -c "from pathlib import Path; print(Path('examples/multi-agent-publishing/runs/pub-1/human_override.json').read_text())"
 python3 - <<'PY'
 import json, sys
@@ -481,12 +487,16 @@ override = json.load(open("examples/multi-agent-publishing/runs/pub-1/human_over
 assert verify_override_signature(override)
 assert barrier_ready(topology, "join", set(), overrides=[override])
 assert not barrier_ready(topology, "join", set())
-print("signed override opens join; unsigned empty join stays closed")
+print("HMAC override opens join; unsigned empty join stays closed")
 print("signature", sign_override(override))
 PY
 ```
 
-Use a barrier before publish, spend, legal review, or any other irreversible join. Use `ready_for_human` on the irreversible node itself. The publishing `publish` task commits with `--next-state ready_for_human`.
+Use a barrier before publish, spend, legal review, or any other irreversible join. Use `ready_for_human` on the irreversible node itself. The publishing `publish` task commits with `--next-state ready_for_human`. `verify` cannot mark that step `done`. Record the human decision with:
+
+```bash
+python3 -m cairn --root examples/multi-agent-publishing ledger approve --run pub-1 --task publish --approved-by "publisher-human" --reason "issue 12 reviewed"
+```
 
 ### External and detached receipts
 
@@ -603,8 +613,9 @@ The last example run recreates ignored runtime files and rewrites quotas; the ch
 | Hand work to a role | `python3 -m cairn ledger enqueue --run RUN --task ID --role SLUG --node NODE` |
 | Take exclusive ownership | `python3 -m cairn ledger claim --run RUN --worker WORKER --task ID` |
 | Finish only if the epoch still owns the claim | Write under `runs/<run-id>/.tmp/<claim_epoch>/`, then `ledger commit --epoch N` |
+| Complete a human-review step | `ledger approve --run RUN --task ID --approved-by NAME` |
 | Wait on a human or CMS without burning TTL | `ledger park ... --waiting-external`, later `ledger resume --run RUN --task ID` |
-| Cap publishes or spend across runs | `state/quotas.json` and `ledger quota --quota-id ID --consume` |
+| Cap publishes or spend across runs | `state/quotas.json` and `ledger quota --quota-id ID --consume` (exclusive lock) |
 | Keep an audit trail in git | `ledger export-events --run RUN` → `events/<ulid>.json` |
 | Detect a brief built on edited inputs | Record `input_hashes`, then `ledger check-staleness` |
 | Freeze a snapshot on purpose | Artifact field `"freshness": "pinned"` |
@@ -613,10 +624,11 @@ The last example run recreates ignored runtime files and rewrites quotas; the ch
 | Allow one failed check for one run | `waivers.jsonl` row with `run_id`, `artifact_id`, `check_id`, `approved_by`, `reason`, `created_at` |
 | Stop infinite edit ping-pong | `topology.json` revision edge with `max_rounds` and `escalate_to`; gate field `revision_lanes` |
 | Wait for every parallel branch | Node `kind: "barrier"` with `wait_for` |
-| Let a human open a stuck join | Signed `human_override` with `barrier_id`, `approved_by`, `reason`, `created_at`, `run_id`, `signature` |
+| Let a human open a stuck join | HMAC-signed `human_override` with `barrier_id`, `approved_by`, `reason`, `created_at`, `run_id`, `signature`; key in `CAIRN_OVERRIDE_HMAC_KEY` or `CAIRN_OVERRIDE_KEY_FILE` |
 | Fan one plan into N deliverables | Node `kind: "for_each"` with `template` and `items_from` |
-| Hold an irreversible action | Node `kind: "ready_for_human"` and `"irreversible": true` |
-| Limit what a role may write | `allowed_write_globs` in `roles/<slug>/contract.json` |
+| Hold an irreversible action | Node `kind: "ready_for_human"` and `"irreversible": true`; finish with `ledger approve --approved-by NAME` |
+| Limit what a role may write | `allowed_write_globs` in `roles/<slug>/contract.json`; commit checks this before moving files |
+| Stop a later step from starting early | Claim checks that every forward predecessor is complete |
 | Keep role identity stable | Kebab-case directory names; skip `01_` prefixes |
 | Stay on the stdlib path | JSON manifests; `contract.json`; Python 3.11+ |
 
